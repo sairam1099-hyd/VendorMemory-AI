@@ -23,24 +23,31 @@ For line_items, classify charge_type as 'freight' for shipping/freight/transport
 """
 
 
-def _is_rate_limit_error(exc: Exception) -> bool:
+def _is_retryable_error(exc: Exception) -> bool:
     msg = str(exc).lower()
-    return "429" in msg or "resource_exhausted" in msg or "rate limit" in msg
+    return any(
+        tok in msg
+        for tok in ("429", "503", "502", "504", "resource_exhausted", "rate limit", "unavailable", "high demand")
+    )
 
 
 def _call_gemini_json(
     settings: Settings,
     prompt: str,
     schema_cls: type[BaseModel],
+    model_override: Optional[str] = None,
 ) -> BaseModel:
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
     from google import genai
 
-    client = genai.Client(api_key=settings.gemini_api_key)
+    client = genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options={"timeout": 20000},
+    )
     response = client.models.generate_content(
-        model=settings.gemini_model,
+        model=model_override or settings.gemini_model,
         contents=prompt,
         config={
             "response_mime_type": "application/json",
@@ -89,16 +96,25 @@ def _call_with_retry_and_fallback(
     last_err: Optional[Exception] = None
 
     if settings.gemini_api_key:
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 parsed = _call_gemini_json(settings, full_prompt, schema_cls)
                 return parsed, f"gemini:{settings.gemini_model}"
             except Exception as exc:
                 last_err = exc
-                if _is_rate_limit_error(exc) and attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
+                if _is_retryable_error(exc) and attempt < 1:
+                    time.sleep(1.5)
                     continue
                 break
+
+        # If primary Flash-Lite hits 429/503, try alternate Flash-Lite model before external backup
+        alt_gemini = "gemini-3.1-flash-lite-preview"
+        if last_err is not None and _is_retryable_error(last_err) and settings.gemini_model != alt_gemini:
+            try:
+                parsed = _call_gemini_json(settings, full_prompt, schema_cls, model_override=alt_gemini)
+                return parsed, f"gemini:{alt_gemini}"
+            except Exception as alt_exc:
+                last_err = alt_exc
 
     if settings.zai_api_key:
         try:

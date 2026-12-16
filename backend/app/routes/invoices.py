@@ -1,7 +1,9 @@
 """Invoice upload, extraction, Memory ON/OFF analysis, verification, and review decision routes."""
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
@@ -22,6 +24,7 @@ router = APIRouter(prefix="/api/invoices", tags=["invoices"])
 class InvoiceUpdatePayload(BaseModel):
     supplier_name: Optional[str] = None
     confirmed_supplier_id: Optional[int] = None
+    create_new_supplier: Optional[bool] = None
     invoice_number: Optional[str] = None
     invoice_date: Optional[str] = None
     due_date: Optional[str] = None
@@ -33,6 +36,10 @@ class InvoiceUpdatePayload(BaseModel):
     bank_last4: Optional[str] = None
     new_bank_account: Optional[str] = None
     line_items: Optional[List[Dict[str, Any]]] = None
+
+
+class AnalyzePayload(BaseModel):
+    memory_enabled: bool = True
 
 
 class VerificationPayload(BaseModel):
@@ -53,8 +60,9 @@ def list_invoices(settings: Settings = Depends(get_settings)) -> dict:
     try:
         rows = conn.execute(
             """
-            SELECT i.id, i.invoice_number, i.invoice_date, i.total_amount, i.currency,
-                   i.status, i.is_exception, i.file_name, s.name AS supplier_name
+            SELECT i.id, i.invoice_number, i.invoice_date, i.due_date, i.total_amount,
+                   i.currency, i.payment_terms, i.status, i.is_exception, i.file_name,
+                   i.bank_last4, i.created_at, s.name AS supplier_name
             FROM invoices i
             LEFT JOIN suppliers s ON i.supplier_id = s.id
             ORDER BY i.id DESC
@@ -98,6 +106,38 @@ def get_invoice_analysis(
         return analyze_invoice(settings, invoice_id, memory_enabled=memory, log_recall=memory)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{invoice_id}/analyze")
+def post_invoice_analysis(
+    invoice_id: int,
+    payload: AnalyzePayload,
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    try:
+        return analyze_invoice(
+            settings,
+            invoice_id,
+            memory_enabled=payload.memory_enabled,
+            log_recall=payload.memory_enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/{invoice_id}/pdf")
+def get_invoice_pdf(invoice_id: int, settings: Settings = Depends(get_settings)):
+    conn = get_connection(settings.database_path)
+    try:
+        row = conn.execute("SELECT file_path, file_name FROM invoices WHERE id = ?", (invoice_id,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Invoice #{invoice_id} not found")
+    path = Path(row["file_path"])
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Seeded baseline record has no uploaded PDF file on disk.")
+    return FileResponse(path, media_type="application/pdf", filename=row["file_name"])
 
 
 @router.put("/{invoice_id}")

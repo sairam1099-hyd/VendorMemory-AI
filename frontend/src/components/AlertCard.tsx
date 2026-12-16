@@ -1,8 +1,8 @@
 import { AlertOctagon, AlertTriangle, Info } from 'lucide-react'
-import { InvoiceAlert } from '../types/preview'
+import { DeterministicAlert } from '../types/api'
 import { SeverityBadge } from './StatusBadge'
 
-export function AlertCard({ alert }: { alert: InvoiceAlert }) {
+export function AlertCard({ alert }: { alert: DeterministicAlert }) {
   const borderColor =
     alert.severity === 'Critical'
       ? 'border-l-red-600 border-red-200 bg-red-50/40'
@@ -36,11 +36,11 @@ export function AlertCard({ alert }: { alert: InvoiceAlert }) {
       <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
         <div className="rounded bg-white border border-slate-200 px-2.5 py-1.5">
           <div className="text-[11px] font-medium text-slate-500">Current Invoice</div>
-          <div className="mt-0.5 font-medium text-slate-900 tabular-nums">{alert.currentValue}</div>
+          <div className="mt-0.5 font-medium text-slate-900 tabular-nums">{alert.current_value}</div>
         </div>
         <div className="rounded bg-white border border-slate-200 px-2.5 py-1.5">
           <div className="text-[11px] font-medium text-slate-500">Previous Verified</div>
-          <div className="mt-0.5 font-medium text-slate-900 tabular-nums">{alert.previousVerifiedValue}</div>
+          <div className="mt-0.5 font-medium text-slate-900 tabular-nums">{alert.previous_verified_value}</div>
         </div>
       </div>
 
@@ -51,7 +51,7 @@ export function AlertCard({ alert }: { alert: InvoiceAlert }) {
 
       <div className="mt-2 text-xs text-slate-700">
         <span className="font-semibold text-slate-900">Recommended Action: </span>
-        {alert.recommendedAction}
+        {alert.recommended_action}
       </div>
     </div>
   )

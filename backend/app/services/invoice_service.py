@@ -89,15 +89,17 @@ def _record_memory_operation(
     invoice_id: Optional[int] = None,
     payload_summary: Optional[str] = None,
     recalled_summary: Optional[str] = None,
+    ai_explanation: Optional[str] = None,
+    human_outcome: Optional[str] = None,
     error_message: Optional[str] = None,
 ) -> int:
     cur = conn.execute(
         """
         INSERT INTO memory_operations (
             supplier_id, invoice_id, bank_id, operation, status,
-            payload_summary, recalled_summary, error_message
+            payload_summary, recalled_summary, ai_explanation, human_outcome, error_message
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             supplier_id,
@@ -107,6 +109,8 @@ def _record_memory_operation(
             status,
             payload_summary,
             recalled_summary,
+            ai_explanation,
+            human_outcome,
             error_message,
         ),
     )
@@ -276,6 +280,7 @@ def analyze_invoice(
     invoice_id: int,
     memory_enabled: bool = True,
     log_recall: bool = True,
+    include_explanation: bool = True,
 ) -> Dict[str, Any]:
     """Run deterministic checks and grounded AI explanation for an invoice with Memory ON or OFF."""
     conn = get_connection(settings.database_path)
@@ -321,21 +326,6 @@ def analyze_invoice(
                 recall_succeeded = recall_res.succeeded
                 recalled_facts = recall_res.facts
                 recall_error = recall_res.error_message
-                if log_recall:
-                    _record_memory_operation(
-                        conn,
-                        bank_id=bank_id,
-                        operation="recall",
-                        status="success" if recall_res.succeeded else "failed",
-                        supplier_id=inv_data["supplier_id"],
-                        invoice_id=invoice_id,
-                        payload_summary=query,
-                        recalled_summary=f"{len(recall_res.facts)} fact(s) recalled"
-                        if recall_res.succeeded
-                        else None,
-                        error_message=recall_res.error_message,
-                    )
-                    conn.commit()
             else:
                 recall_res = HindsightRecallResult(succeeded=True, facts=[], limits=[])
 
@@ -367,21 +357,49 @@ def analyze_invoice(
             inv_data["status"] = ReviewStatus.VERIFICATION_REQUIRED.value
 
         fact_texts = [f.get("text", "") for f in recalled_facts if f.get("text")]
-        explanation, recommendation, llm_provider = generate_grounded_explanation(
-            settings,
-            memory_enabled=memory_enabled,
-            invoice_summary={
-                "supplier_name": inv_data["supplier_name"],
-                "invoice_number": inv_data["invoice_number"],
-                "total_amount": inv_data["total_amount"],
-                "currency": inv_data["currency"],
-                "payment_terms": inv_data["payment_terms"],
-                "bank_last4": inv_data["bank_last4"],
-                "line_items": inv_data["line_items"],
-            },
-            alerts=alerts,
-            recalled_facts=fact_texts,
-        )
+        if include_explanation:
+            explanation, recommendation, llm_provider = generate_grounded_explanation(
+                settings,
+                memory_enabled=memory_enabled,
+                invoice_summary={
+                    "supplier_name": inv_data["supplier_name"],
+                    "invoice_number": inv_data["invoice_number"],
+                    "total_amount": inv_data["total_amount"],
+                    "currency": inv_data["currency"],
+                    "payment_terms": inv_data["payment_terms"],
+                    "bank_last4": inv_data["bank_last4"],
+                    "line_items": inv_data["line_items"],
+                },
+                alerts=alerts,
+                recalled_facts=fact_texts,
+            )
+        else:
+            explanation = "; ".join(a.title for a in alerts) or "All deterministic checks passed."
+            recommendation = "Decision validation check."
+            llm_provider = "deterministic-only"
+
+        if memory_enabled and log_recall and inv_data["hindsight_bank_id"]:
+            _record_memory_operation(
+                conn,
+                bank_id=inv_data["hindsight_bank_id"],
+                operation="recall",
+                status="success" if recall_succeeded else "failed",
+                supplier_id=inv_data["supplier_id"],
+                invoice_id=invoice_id,
+                payload_summary=(
+                    f"Invoice {inv_data['invoice_number'] or 'N/A'} • "
+                    f"Amount: {inv_data['total_amount']} {inv_data['currency'] or ''} • "
+                    f"Terms: {inv_data['payment_terms'] or 'N/A'} • "
+                    f"Bank: ****{inv_data['bank_last4'] or 'XXXX'}"
+                ),
+                recalled_summary=" | ".join(fact_texts[:3]) if fact_texts else "0 recalled memories (new or empty bank).",
+                ai_explanation=explanation,
+                human_outcome=f"Status: {inv_data['status']} (awaiting human decision)"
+                if inv_data["status"] not in ("Approved", "Rejected")
+                else f"Finalized: {inv_data['status']}",
+                error_message=recall_error,
+            )
+            conn.commit()
 
         return {
             "invoice": inv_data,
@@ -514,7 +532,18 @@ def update_invoice_fields(
 
         supplier_id = payload.get("confirmed_supplier_id") or existing["supplier_id"]
         supplier_name = payload.get("supplier_name")
-        if supplier_name and payload.get("confirmed_supplier_id") is None:
+        if payload.get("create_new_supplier") and supplier_name:
+            norm = normalize_supplier_name(supplier_name)
+            existing_norm = conn.execute("SELECT id FROM suppliers WHERE normalized_name = ?", (norm,)).fetchone()
+            if existing_norm:
+                supplier_id = int(existing_norm["id"])
+            else:
+                cur_sup = conn.execute(
+                    "INSERT INTO suppliers (name, normalized_name, hindsight_bank_id) VALUES (?, ?, ?)",
+                    (supplier_name.strip(), norm, supplier_bank_id(settings, norm)),
+                )
+                supplier_id = int(cur_sup.lastrowid)
+        elif supplier_name and payload.get("confirmed_supplier_id") is None:
             supplier_id, _, _, _ = _get_or_create_supplier(conn, settings, supplier_name)
 
         bank_last4 = payload.get("bank_last4", existing["bank_last4"])
@@ -633,7 +662,13 @@ def apply_review_decision(
     max_approved_amount: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Apply human review decision, enforce workflow locks, update SQLite, and retain verified outcomes to Hindsight."""
-    analysis = analyze_invoice(settings, invoice_id, memory_enabled=True, log_recall=False)
+    analysis = analyze_invoice(
+        settings,
+        invoice_id,
+        memory_enabled=True,
+        log_recall=False,
+        include_explanation=False,
+    )
     alerts = [DeterministicAlert(**a) for a in analysis["alerts"]]
     has_critical = any(a.severity == AlertSeverity.CRITICAL for a in alerts)
     has_non_info_alert = any(a.severity in (AlertSeverity.WARNING, AlertSeverity.CRITICAL) for a in alerts)
@@ -726,6 +761,9 @@ def apply_review_decision(
                     supplier_id=int(sup["id"]),
                     invoice_id=invoice_id,
                     payload_summary=content,
+                    recalled_summary="Rejected invoice recorded as labelled exception only.",
+                    ai_explanation=analysis["ai_explanation"],
+                    human_outcome=f"Rejected by {settings.demo_reviewer_name}: {reason.strip()}",
                     error_message=err,
                 )
             conn.commit()
@@ -837,6 +875,16 @@ def apply_review_decision(
                 supplier_id=int(sup["id"]),
                 invoice_id=invoice_id,
                 payload_summary=content,
+                recalled_summary=" | ".join(
+                    f.get("text", "") for f in analysis.get("recalled_facts", [])[:2]
+                )
+                or "No prior facts recalled.",
+                ai_explanation=analysis["ai_explanation"],
+                human_outcome=(
+                    f"Approved as Exception ({charge_type}, max {max_approved_amount}) by {settings.demo_reviewer_name}: {reason}"
+                    if is_exc
+                    else f"Approved by {settings.demo_reviewer_name}" + (f": {reason}" if reason else "")
+                ),
                 error_message=err,
             )
 
@@ -921,6 +969,9 @@ def record_verified_supplier_change(
             status=retain_status,
             supplier_id=supplier_id,
             payload_summary=content,
+            recalled_summary=f"Previous value retained in history: {old_value or 'None'}",
+            ai_explanation=f"Verified supplier profile update for {field_name}; old facts preserved.",
+            human_outcome=f"Verified by {settings.demo_reviewer_name} ({verification_method}): {new_value}",
             error_message=err,
         )
         conn.commit()
@@ -950,6 +1001,16 @@ def list_suppliers_summary(settings: Settings) -> List[Dict[str, Any]]:
                 if r["is_exception"] == 0 and r["total_amount"] is not None
             ]
             exc_count = sum(1 for r in invs if r["is_exception"] == 1 or r["status"] == ReviewStatus.REJECTED.value)
+            normal_dates = []
+            for r in approved:
+                if r["is_exception"] == 0 and r["invoice_date"]:
+                    try:
+                        normal_dates.append(datetime.strptime(str(r["invoice_date"])[:10], "%Y-%m-%d").date())
+                    except ValueError:
+                        pass
+            normal_dates.sort()
+            gaps = [(normal_dates[i] - normal_dates[i - 1]).days for i in range(1, len(normal_dates)) if (normal_dates[i] - normal_dates[i - 1]).days > 0]
+            freq_label = f"Every ~{int(round(median(gaps)))} days" if gaps else "Insufficient history"
             out.append(
                 {
                     "id": int(s["id"]),
@@ -961,6 +1022,7 @@ def list_suppliers_summary(settings: Settings) -> List[Dict[str, Any]]:
                     "verified_bank_last4": s["verified_bank_last4"],
                     "trusted_contact": s["trusted_contact"],
                     "typical_median_amount": round(median(normal_amounts), 2) if normal_amounts else None,
+                    "billing_frequency": freq_label,
                     "approved_count": len(approved),
                     "exceptions_count": exc_count,
                 }

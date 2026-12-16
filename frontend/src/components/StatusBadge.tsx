@@ -1,4 +1,4 @@
-import { AlertSeverity, ReviewStatus } from '../types/preview'
+import { AlertSeverity, ReviewStatus } from '../types/api'
 
 export function StatusBadge({ status }: { status: ReviewStatus }) {
   const styles: Record<ReviewStatus, string> = {

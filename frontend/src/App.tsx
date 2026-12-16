@@ -1,46 +1,65 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Menu } from 'lucide-react'
 import { Sidebar } from './components/Sidebar'
 import { MemoryCenterPage } from './pages/MemoryCenterPage'
 import { SuppliersPage } from './pages/SuppliersPage'
 import { UploadReviewPage } from './pages/UploadReviewPage'
-import { NavPage, PreviewUiState } from './types/preview'
+import { getHealth } from './services/api'
+import { NavPage } from './types/api'
 
 const PAGE_META: Record<NavPage, { title: string; subtitle: string }> = {
   'upload-review': {
     title: 'Upload & Review Invoice',
-    subtitle: 'Compare extracted invoice fields against Hindsight supplier memory and decide safely.',
+    subtitle: 'Extract PDF fields, compare against Hindsight supplier memory, and record human decisions.',
   },
   suppliers: {
     title: 'Suppliers & Verified History',
-    subtitle: 'Directory of supplier baselines, masked bank accounts, and retained Hindsight facts.',
+    subtitle: 'SQLite supplier baselines paired with live Vectorize Hindsight memory recall.',
   },
   'memory-center': {
     title: 'Memory Center',
-    subtitle: 'Audit timeline of Hindsight Retain and Recall calls with strict 4-zone evidence separation.',
+    subtitle: 'Timeline of real Hindsight Retain and Recall operations.',
   },
 }
 
 export function App() {
   const [activePage, setActivePage] = useState<NavPage>('upload-review')
-  const [uiState, setUiState] = useState<PreviewUiState>('ready')
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState<number | null>(null)
+  const [reviewerName, setReviewerName] = useState('Priya Nair (AP Lead)')
+  const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'offline'>('checking')
   const [mobileOpen, setMobileOpen] = useState(false)
 
+  useEffect(() => {
+    getHealth()
+      .then((h) => {
+        setReviewerName(h.reviewer)
+        setBackendStatus(h.sqlite_connected ? 'connected' : 'offline')
+      })
+      .catch(() => {
+        setBackendStatus('offline')
+      })
+  }, [])
+
   const meta = PAGE_META[activePage]
+
+  const handleOpenInvoice = (invoiceId: number) => {
+    setSelectedInvoiceId(invoiceId)
+    setActivePage('upload-review')
+  }
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
         activePage={activePage}
         onSelectPage={setActivePage}
+        reviewerName={reviewerName}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Header */}
         <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur-sm px-4 sm:px-6 py-3.5">
-          <div className="mx-auto max-w-[1440px] flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="mx-auto max-w-[1440px] flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
               <button
                 type="button"
@@ -51,49 +70,50 @@ export function App() {
                 <Menu className="h-4 w-4" />
               </button>
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-lg font-semibold text-slate-900">{meta.title}</h1>
-                  <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                    SAMPLE DATA PREVIEW
-                  </span>
-                </div>
+                <h1 className="text-lg font-semibold text-slate-900">{meta.title}</h1>
                 <p className="text-xs text-slate-500">{meta.subtitle}</p>
               </div>
             </div>
 
-            {/* Preview State Inspector */}
-            <div className="flex items-center gap-2 self-start sm:self-auto">
-              <span className="text-[11px] font-medium text-slate-500">Preview State:</span>
-              <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
-                {(['ready', 'loading', 'empty', 'error'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setUiState(st)}
-                    className={`rounded px-2.5 py-1 text-[11px] font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 ${
-                      uiState === st ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium ${
+                  backendStatus === 'connected'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : backendStatus === 'offline'
+                      ? 'border-red-200 bg-red-50 text-red-800'
+                      : 'border-slate-200 bg-slate-100 text-slate-600'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    backendStatus === 'connected'
+                      ? 'bg-emerald-600'
+                      : backendStatus === 'offline'
+                        ? 'bg-red-600'
+                        : 'bg-slate-400'
+                  }`}
+                />
+                {backendStatus === 'connected'
+                  ? 'FastAPI + Hindsight Connected'
+                  : backendStatus === 'offline'
+                    ? 'Backend Offline (Start uvicorn on :8000)'
+                    : 'Checking API...'}
+              </span>
             </div>
           </div>
         </header>
 
-        {/* Main Content */}
         <main className="flex-1 px-4 sm:px-6 py-6">
           <div className="mx-auto max-w-[1440px]">
             {activePage === 'upload-review' && (
-              <UploadReviewPage uiState={uiState} onResetState={() => setUiState('ready')} />
+              <UploadReviewPage
+                selectedInvoiceId={selectedInvoiceId}
+                onSelectInvoiceId={setSelectedInvoiceId}
+              />
             )}
-            {activePage === 'suppliers' && (
-              <SuppliersPage uiState={uiState} onResetState={() => setUiState('ready')} />
-            )}
-            {activePage === 'memory-center' && (
-              <MemoryCenterPage uiState={uiState} onResetState={() => setUiState('ready')} />
-            )}
+            {activePage === 'suppliers' && <SuppliersPage onOpenInvoice={handleOpenInvoice} />}
+            {activePage === 'memory-center' && <MemoryCenterPage />}
           </div>
         </main>
       </div>

@@ -8,8 +8,9 @@ from app.services.invoice_service import list_memory_operations, retry_failed_re
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
 
+@router.get("/logs")
 @router.get("/events")
-def get_memory_events(settings: Settings = Depends(get_settings)) -> dict:
+def get_memory_logs(settings: Settings = Depends(get_settings)) -> dict:
     return list_memory_operations(settings)
 
 

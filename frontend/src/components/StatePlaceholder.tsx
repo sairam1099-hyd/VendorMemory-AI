@@ -1,8 +1,7 @@
 import { AlertTriangle, Inbox, Loader2, RefreshCw } from 'lucide-react'
-import { PreviewUiState } from '../types/preview'
 
 interface StatePlaceholderProps {
-  state: Exclude<PreviewUiState, 'ready'>
+  state: 'loading' | 'empty' | 'error'
   title: string
   message: string
   onAction?: () => void
@@ -42,7 +41,7 @@ export function StatePlaceholder({ state, title, message, onAction, actionLabel 
                 className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-red-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                {actionLabel ?? 'Retry Operation'}
+                {actionLabel ?? 'Retry'}
               </button>
             )}
           </div>
@@ -64,7 +63,7 @@ export function StatePlaceholder({ state, title, message, onAction, actionLabel 
           onClick={onAction}
           className="mt-4 inline-flex items-center rounded-md bg-teal-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
         >
-          {actionLabel ?? 'Load Sample Data'}
+          {actionLabel ?? 'Refresh'}
         </button>
       )}
     </div>

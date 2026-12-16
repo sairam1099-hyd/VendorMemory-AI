@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS memory_operations (
     status TEXT NOT NULL,    -- 'success' | 'failed'
     payload_summary TEXT,
     recalled_summary TEXT,
+    ai_explanation TEXT,
+    human_outcome TEXT,
     error_message TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

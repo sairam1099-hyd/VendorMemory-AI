@@ -1,27 +1,20 @@
 # VendorMemory AI — Build Progress
 
 ## Status Summary
-- **Current Phase:** Step 1 Live Verification Passed & P0 Backend Built — Waiting ONLY for UI/UX Design Approval (`http://localhost:5173/`)
+- **Current Phase:** P0 Complete & Verified (9/9 tests passed including live Scenarios A–F E2E) — Starting P1
 - **Last Updated:** 2026-12-16
 
 ## Completed
-- [x] **Step 1 Live Verification Passed:** Ran `scripts/verify_connections.py` across separate retain/recall processes:
-  - Hindsight Cloud `retain` + `recall` verified (`success=True`, 4 recalled items).
-  - Supplier bank isolation verified across Bank A / Bank B, plus clean `404 NotFoundException` handling for uncreated banks.
-  - Google AI Studio `gemini-3.5-flash-lite` structured JSON output verified against Pydantic schema.
-- [x] **P0 UI/UX Design & Preview:** `docs/DESIGN_SYSTEM.md` and clickable preview running on `http://localhost:5173/`.
-- [x] **P0 Backend Complete:**
-  - `pdf_extractor.py` (PyMuPDF validation + text extraction)
-  - `llm_service.py` (Gemini Flash-Lite primary with 429 retries + Z.ai GLM Flash backup)
-  - `hindsight_service.py` (isolated per-supplier retain, recall, reflect, bank reset, exception cap parsing)
-  - `invoice_service.py` + `routes/{health,invoices,suppliers,memory}.py` + `main.py`
-  - `scripts/generate_sample_pdfs.py` (8 synthetic PDFs in `sample_invoices/`)
-  - `scripts/seed_demo.py` (`--reset` clears demo SQLite + demo Hindsight banks and seeds Scenarios A–F baseline)
-- [x] **Tests Verified:** `pytest -v tests` — **8/8 passed**.
+- [x] **P0 Backend & Frontend Wired:** Deleted all frontend mock data/preview bars; connected Upload & Review, Suppliers, and Memory Center directly to FastAPI (`/api/invoices`, `/api/suppliers`, `/api/memory/logs`).
+- [x] **Unified Seed/Reset CLI:** `backend/seed_demo.py --reset` generates 8 synthetic PDFs in `sample_invoices/` and seeds SQLite + real Vectorize Hindsight Cloud baseline banks.
+- [x] **Resilience Fixes:** Isolated Hindsight async client calls in dedicated thread/event loop (`_run_in_isolated_thread`) to prevent FastAPI event loop conflicts, added 20s timeout + Flash-Lite model failover on transient `429`/`503` spikes, and skipped redundant LLM explanation call inside `apply_review_decision`.
+- [x] **P0 Tests Passed:** `pytest -v tests` — **9/9 passed** (including real live Scenarios A–F E2E with app restart check).
+- [x] **Frontend Build Passed:** `tsc -b && vite build` succeeded with 0 errors.
 
-## Waiting On User (The One Design Approval Gate)
-- Approve the UI/UX design preview at `http://localhost:5173/` (or request changes).
+## P1 Check Notes
+- Checked system for Tesseract OCR (`tesseract.exe` / `Get-Command tesseract`): not installed on this Windows machine. Will detect Tesseract dynamically in `/api/health` and hide image OCR upload option in UI when unavailable (no dead buttons), while implementing all other P1 features (Dashboard, Invoices list, Alerts, Approvals queue, Settings, Hindsight Reflect).
 
 ## Exact Next Step
-1. Apply any UI/UX design tweaks until approved.
-2. Wire `frontend/src/` pages to the live FastAPI backend, run `seed_demo.py --reset`, execute end-to-end tests for Scenarios A–F, and proceed through P1 and P2.
+1. Build P1 backend endpoints (Dashboard summary grouped strictly by currency, Alerts feed, Approvals queue, Hindsight Reflect endpoint, safe Demo Reset endpoint, Settings status) and P1 frontend pages.
+2. Build P2 (Recharts currency-safe charts, Dark mode toggle, subtle UI animations, deployment prep & shared-password gate).
+3. Run full test suite, build frontend, start both servers, and finalize README + DEMO_SCRIPT.md.

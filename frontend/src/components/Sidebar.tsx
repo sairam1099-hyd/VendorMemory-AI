@@ -1,9 +1,10 @@
 import { BrainCircuit, Building2, FileUp, ShieldCheck, X } from 'lucide-react'
-import { NavPage } from '../types/preview'
+import { NavPage } from '../types/api'
 
 interface SidebarProps {
   activePage: NavPage
   onSelectPage: (page: NavPage) => void
+  reviewerName: string
   mobileOpen: boolean
   onCloseMobile: () => void
 }
@@ -29,7 +30,13 @@ const NAV_ITEMS: Array<{ id: NavPage; label: string; description: string; icon: 
   },
 ]
 
-export function Sidebar({ activePage, onSelectPage, mobileOpen, onCloseMobile }: SidebarProps) {
+export function Sidebar({
+  activePage,
+  onSelectPage,
+  reviewerName,
+  mobileOpen,
+  onCloseMobile,
+}: SidebarProps) {
   const navContent = (
     <div className="flex h-full flex-col justify-between bg-white border-r border-slate-200 px-4 py-5">
       <div>
@@ -88,11 +95,8 @@ export function Sidebar({ activePage, onSelectPage, mobileOpen, onCloseMobile }:
       <div className="space-y-3 pt-4 border-t border-slate-200">
         <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Active Reviewer</div>
-          <div className="mt-1 text-xs font-medium text-slate-900">Priya Nair (AP Lead)</div>
+          <div className="mt-1 text-xs font-medium text-slate-900">{reviewerName}</div>
           <div className="mt-0.5 text-[11px] text-slate-500">Human-in-the-loop required</div>
-        </div>
-        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800">
-          <span className="font-semibold">UI Preview Mode:</span> Using sample data for P0 design review.
         </div>
       </div>
     </div>
