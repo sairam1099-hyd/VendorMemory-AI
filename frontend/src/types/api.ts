@@ -1,4 +1,12 @@
-export type NavPage = 'upload-review' | 'suppliers' | 'memory-center'
+export type NavPage =
+  | 'dashboard'
+  | 'upload-review'
+  | 'approvals'
+  | 'invoices'
+  | 'alerts'
+  | 'suppliers'
+  | 'memory-center'
+  | 'settings'
 
 export type AlertSeverity = 'Info' | 'Warning' | 'Critical'
 
@@ -24,6 +32,15 @@ export interface DeterministicAlert {
   previous_verified_value: string
   evidence: string
   recommended_action: string
+}
+
+export interface ActiveAlertItem extends DeterministicAlert {
+  invoice_id: number
+  invoice_number: string | null
+  supplier_name: string | null
+  invoice_status: ReviewStatus
+  total_amount: number | null
+  currency: string | null
 }
 
 export interface RecalledFact {
@@ -173,16 +190,75 @@ export interface MemoryLogsResponse {
   counts: {
     retained_success: number
     recall_success: number
+    reflect_success?: number
     failed_count: number
   }
   events: MemoryLogItem[]
+}
+
+export interface ReflectResponse {
+  supplier_id: number
+  supplier_name: string
+  bank_id: string
+  query: string
+  succeeded: boolean
+  reflection: string
+  error_message: string | null
+}
+
+export interface CurrencyTotal {
+  currency: string
+  approved_total: number
+  pending_total: number
+  rejected_total: number
+  invoice_count: number
+}
+
+export interface DashboardSummary {
+  counts: {
+    total_invoices: number
+    pending_review: number
+    verification_required: number
+    more_info_required: number
+    approved: number
+    rejected: number
+    exceptions_approved: number
+    suppliers_count: number
+    retain_success: number
+    retain_total: number
+    recall_success: number
+  }
+  currency_totals: CurrencyTotal[]
+  recent_invoices: Array<{
+    id: number
+    invoice_number: string | null
+    invoice_date: string | null
+    total_amount: number | null
+    currency: string | null
+    status: ReviewStatus
+    is_exception: number
+    supplier_name: string | null
+  }>
 }
 
 export interface HealthResponse {
   status: string
   sqlite_connected: boolean
   hindsight_configured: boolean
+  hindsight_base_url: string
+  hindsight_bank_prefix: string
   gemini_configured: boolean
+  gemini_model: string
   zai_configured: boolean
+  zai_model: string
+  ocr_available: boolean
   reviewer: string
+  thresholds: {
+    amount_deviation_pct: number
+    amount_min_history: number
+    frequency_deviation_pct: number
+    frequency_min_history: number
+    arithmetic_tolerance: number
+    max_upload_mb: number
+  }
 }

@@ -1,9 +1,12 @@
 import {
+  ActiveAlertItem,
+  DashboardSummary,
   HealthResponse,
   InvoiceAnalysisResponse,
   InvoiceListItem,
   LineItem,
   MemoryLogsResponse,
+  ReflectResponse,
   SupplierDetailResponse,
   SupplierSummary,
 } from '../types/api'
@@ -47,6 +50,19 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function getHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>('/health')
+}
+
+export async function resetAndSeedDemo(): Promise<{ status: string; message: string }> {
+  return requestJson('/health/demo-reset', { method: 'POST' })
+}
+
+export async function getDashboard(): Promise<DashboardSummary> {
+  return requestJson<DashboardSummary>('/dashboard')
+}
+
+export async function getAlerts(): Promise<ActiveAlertItem[]> {
+  const data = await requestJson<{ alerts: ActiveAlertItem[] }>('/alerts')
+  return data.alerts
 }
 
 export async function listInvoices(): Promise<InvoiceListItem[]> {
@@ -161,6 +177,17 @@ export async function retryMemoryRetain(
 ): Promise<{ id: number; status: string; error_message?: string | null }> {
   return requestJson(`/memory/retry/${operationId}`, {
     method: 'POST',
+  })
+}
+
+export async function reflectOnSupplier(
+  supplierId: number,
+  query: string,
+): Promise<ReflectResponse> {
+  return requestJson<ReflectResponse>('/memory/reflect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ supplier_id: supplierId, query }),
   })
 }
 

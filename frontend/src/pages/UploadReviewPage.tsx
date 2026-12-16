@@ -34,9 +34,14 @@ import { formatMoney } from '../utils/formatters'
 interface UploadReviewPageProps {
   selectedInvoiceId: number | null
   onSelectInvoiceId: (id: number | null) => void
+  ocrAvailable?: boolean
 }
 
-export function UploadReviewPage({ selectedInvoiceId, onSelectInvoiceId }: UploadReviewPageProps) {
+export function UploadReviewPage({
+  selectedInvoiceId,
+  onSelectInvoiceId,
+  ocrAvailable = false,
+}: UploadReviewPageProps) {
   const [savedInvoices, setSavedInvoices] = useState<InvoiceListItem[]>([])
   const [analysis, setAnalysis] = useState<InvoiceAnalysisResponse | null>(null)
   const [memoryEnabled, setMemoryEnabled] = useState<boolean>(true)
@@ -354,11 +359,12 @@ export function UploadReviewPage({ selectedInvoiceId, onSelectInvoiceId }: Uploa
               : 'Drag and drop a supplier PDF here, or click to select a PDF file'}
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            PDF only (max 10 MB). Use files from <span className="font-mono">sample_invoices/</span> or your own PDF.
+            {ocrAvailable ? 'PDF, PNG, JPG' : 'Text-based PDF only'} (max 10 MB). Use files from{' '}
+            <span className="font-mono">sample_invoices/</span> or your own document.
           </div>
           <input
             type="file"
-            accept=".pdf,application/pdf"
+            accept={ocrAvailable ? '.pdf,.png,.jpg,.jpeg' : '.pdf,application/pdf'}
             disabled={uploading}
             className="sr-only"
             onChange={(e) => {

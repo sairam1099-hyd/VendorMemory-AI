@@ -125,3 +125,34 @@ def test_reject_requires_reason(tmp_path: Path) -> None:
     good = client.post(f"/api/invoices/{inv_id}/decision", json={"decision": "reject", "reason": "Duplicate billing"})
     assert good.status_code == 200
     assert good.json()["status"] == "Rejected"
+
+
+def test_p1_dashboard_separates_currencies_and_lists_alerts(tmp_path: Path) -> None:
+    client, settings = _make_test_client(tmp_path)
+    conn = get_connection(settings.database_path)
+    conn.execute(
+        """
+        INSERT INTO invoices (
+            supplier_name_raw, invoice_number, invoice_date, due_date,
+            currency, total_amount, file_name, file_path, file_hash, status
+        ) VALUES
+        ('Supplier INR', 'INV-INR-1', '2026-12-10', '2026-12-25', 'INR', 10000.0, 'inr.pdf', 'inr.pdf', ?, 'Approved'),
+        ('Supplier USD', 'INV-USD-1', '2026-12-11', NULL, 'USD', 500.0, 'usd.pdf', 'usd.pdf', ?, 'Pending Review')
+        """,
+        (sha256_bytes(b"inr-1"), sha256_bytes(b"usd-1")),
+    )
+    conn.commit()
+    conn.close()
+
+    dash = client.get("/api/dashboard")
+    assert dash.status_code == 200
+    data = dash.json()
+    currencies = {c["currency"]: c for c in data["currency_totals"]}
+    assert currencies["INR"]["approved_total"] == 10000.0
+    assert currencies["USD"]["pending_total"] == 500.0
+    assert len(currencies) == 2  # Never summed across currencies
+
+    alerts = client.get("/api/alerts")
+    assert alerts.status_code == 200
+    assert any(a["invoice_number"] == "INV-USD-1" for a in alerts.json()["alerts"])
+

@@ -32,6 +32,7 @@ from app.services.checks import (
 from app.services.hindsight_service import (
     HindsightRecallResult,
     recall_supplier_memory,
+    reflect_supplier_memory,
     retain_fact,
     supplier_bank_id,
 )
@@ -39,7 +40,7 @@ from app.services.llm_service import (
     extract_invoice_fields_with_llm,
     generate_grounded_explanation,
 )
-from app.services.pdf_extractor import extract_text_from_pdf, validate_upload
+from app.services.pdf_extractor import extract_text_from_document, validate_upload
 
 
 class DuplicateFileError(Exception):
@@ -437,7 +438,7 @@ def process_uploaded_invoice(
         if dup:
             raise DuplicateFileError(int(dup["id"]), dup["invoice_number"])
 
-        raw_text = extract_text_from_pdf(content)
+        raw_text = extract_text_from_document(filename, content)
         raw_bank, bank_last4 = extract_bank_account(raw_text)
         bank_hash = hash_bank_account(raw_bank, settings.bank_hash_secret) if raw_bank else None
         masked_text = mask_sensitive_bank_text(raw_text)
@@ -1098,6 +1099,7 @@ def list_memory_operations(settings: Settings) -> Dict[str, Any]:
         counts = {
             "retained_success": sum(1 for e in events if e["operation"] == "retain" and e["status"] == "success"),
             "recall_success": sum(1 for e in events if e["operation"] == "recall" and e["status"] == "success"),
+            "reflect_success": sum(1 for e in events if e["operation"] == "reflect" and e["status"] == "success"),
             "failed_count": sum(1 for e in events if e["status"] == "failed"),
         }
         return {"counts": counts, "events": events}
@@ -1132,3 +1134,172 @@ def retry_failed_retain(settings: Settings, operation_id: int) -> Dict[str, Any]
         return {"id": operation_id, "status": new_status, "error_message": err}
     finally:
         conn.close()
+
+
+def run_supplier_reflect(
+    settings: Settings,
+    supplier_id: int,
+    query: str,
+) -> Dict[str, Any]:
+    """Run Hindsight Reflect on a supplier's memory bank and log the operation."""
+    conn = get_connection(settings.database_path)
+    try:
+        sup = conn.execute("SELECT * FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+        if not sup:
+            raise ValueError(f"Supplier #{supplier_id} not found")
+        bank_id = sup["hindsight_bank_id"]
+        sup_name = sup["name"]
+    finally:
+        conn.close()
+
+    ok, reflection_text, err = reflect_supplier_memory(settings, bank_id=bank_id, query=query)
+
+    conn = get_connection(settings.database_path)
+    try:
+        _record_memory_operation(
+            conn,
+            bank_id=bank_id,
+            operation="reflect",
+            status="success" if ok else "failed",
+            supplier_id=supplier_id,
+            payload_summary=query,
+            recalled_summary=f"Reflection over supplier bank {bank_id}",
+            ai_explanation=reflection_text if ok else None,
+            human_outcome="P1 Hindsight Reflect insight (advisory only).",
+            error_message=err,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "supplier_id": supplier_id,
+        "supplier_name": sup_name,
+        "bank_id": bank_id,
+        "query": query,
+        "succeeded": ok,
+        "reflection": reflection_text,
+        "error_message": err,
+    }
+
+
+def get_dashboard_summary(settings: Settings) -> Dict[str, Any]:
+    """Compute dashboard counts and per-currency totals (never summing different currencies)."""
+    conn = get_connection(settings.database_path)
+    try:
+        invoices = conn.execute(
+            """
+            SELECT i.id, i.invoice_number, i.invoice_date, i.total_amount, i.currency,
+                   i.status, i.is_exception, s.name AS supplier_name
+            FROM invoices i
+            LEFT JOIN suppliers s ON i.supplier_id = s.id
+            ORDER BY i.id DESC
+            """
+        ).fetchall()
+        suppliers_count = conn.execute("SELECT COUNT(*) AS cnt FROM suppliers").fetchone()["cnt"]
+        mem_rows = conn.execute("SELECT operation, status FROM memory_operations").fetchall()
+    finally:
+        conn.close()
+
+    status_counts = {
+        "total_invoices": len(invoices),
+        "pending_review": 0,
+        "verification_required": 0,
+        "more_info_required": 0,
+        "approved": 0,
+        "rejected": 0,
+        "exceptions_approved": 0,
+    }
+    by_currency: Dict[str, Dict[str, Any]] = {}
+
+    for r in invoices:
+        st = r["status"]
+        if st == ReviewStatus.PENDING_REVIEW.value:
+            status_counts["pending_review"] += 1
+        elif st == ReviewStatus.VERIFICATION_REQUIRED.value:
+            status_counts["verification_required"] += 1
+        elif st == ReviewStatus.MORE_INFO_REQUIRED.value:
+            status_counts["more_info_required"] += 1
+        elif st == ReviewStatus.APPROVED.value:
+            status_counts["approved"] += 1
+            if r["is_exception"] == 1:
+                status_counts["exceptions_approved"] += 1
+        elif st == ReviewStatus.REJECTED.value:
+            status_counts["rejected"] += 1
+
+        cur = (r["currency"] or "UNSPECIFIED").upper()
+        if cur not in by_currency:
+            by_currency[cur] = {
+                "currency": cur,
+                "approved_total": 0.0,
+                "pending_total": 0.0,
+                "rejected_total": 0.0,
+                "invoice_count": 0,
+            }
+        by_currency[cur]["invoice_count"] += 1
+        amt = float(r["total_amount"] or 0.0)
+        if st == ReviewStatus.APPROVED.value:
+            by_currency[cur]["approved_total"] = round(by_currency[cur]["approved_total"] + amt, 2)
+        elif st == ReviewStatus.REJECTED.value:
+            by_currency[cur]["rejected_total"] = round(by_currency[cur]["rejected_total"] + amt, 2)
+        else:
+            by_currency[cur]["pending_total"] = round(by_currency[cur]["pending_total"] + amt, 2)
+
+    retain_total = sum(1 for m in mem_rows if m["operation"] == "retain")
+    retain_ok = sum(1 for m in mem_rows if m["operation"] == "retain" and m["status"] == "success")
+    recall_ok = sum(1 for m in mem_rows if m["operation"] == "recall" and m["status"] == "success")
+
+    return {
+        "counts": {
+            **status_counts,
+            "suppliers_count": int(suppliers_count),
+            "retain_success": retain_ok,
+            "retain_total": retain_total,
+            "recall_success": recall_ok,
+        },
+        "currency_totals": list(by_currency.values()),
+        "recent_invoices": [dict(r) for r in invoices[:8]],
+    }
+
+
+def list_active_alerts(settings: Settings) -> List[Dict[str, Any]]:
+    """Aggregate deterministic alerts across all unfinalized invoices."""
+    conn = get_connection(settings.database_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT i.id, i.invoice_number, i.status, i.total_amount, i.currency, s.name AS supplier_name
+            FROM invoices i
+            LEFT JOIN suppliers s ON i.supplier_id = s.id
+            WHERE i.status NOT IN ('Approved', 'Rejected')
+            ORDER BY i.id DESC
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+
+    aggregated: List[Dict[str, Any]] = []
+    for r in rows:
+        analysis = analyze_invoice(
+            settings,
+            int(r["id"]),
+            memory_enabled=True,
+            log_recall=False,
+            include_explanation=False,
+        )
+        for alert in analysis["alerts"]:
+            aggregated.append(
+                {
+                    "invoice_id": int(r["id"]),
+                    "invoice_number": r["invoice_number"],
+                    "supplier_name": r["supplier_name"],
+                    "invoice_status": r["status"],
+                    "total_amount": r["total_amount"],
+                    "currency": r["currency"],
+                    **alert,
+                }
+            )
+
+    severity_rank = {"Critical": 0, "Warning": 1, "Info": 2}
+    aggregated.sort(key=lambda a: (severity_rank.get(a["severity"], 3), -a["invoice_id"]))
+    return aggregated

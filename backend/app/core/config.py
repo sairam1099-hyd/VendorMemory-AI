@@ -31,10 +31,11 @@ class Settings(BaseSettings):
     database_path: str = "backend/data/vendormemory.db"
     upload_dir: str = "backend/uploads"
 
-    # App Behavior
+    # App Behavior & Deployment
     demo_reviewer_name: str = "Priya Nair (AP Lead)"
     app_env: str = "development"
     frontend_origin: str = "http://localhost:5173"
+    shared_access_password: str = ""
 
     def ensure_directories(self) -> None:
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
