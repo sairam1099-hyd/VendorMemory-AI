@@ -1,0 +1,33 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Database and uploaded files
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+uploads/
+backend/uploads/
+backend/data/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# OS and IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
